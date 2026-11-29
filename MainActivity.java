@@ -326,7 +326,25 @@ static final String SAVE_JS="(function(){if(window.__saveHook)return;window.__sa
     if(d>=0){String g=MimeTypeMap.getSingleton().getMimeTypeFromExtension(n.substring(d+1).toLowerCase()); if(g!=null)return g;}
    }catch(Exception e){}
   }
+  if(t==null||t.isEmpty()||"application/octet-stream".equals(t)){
+   String g=sniffType(u); if(g!=null)return g;
+  }
   return t==null?"":t;
+ }
+ String sniffType(Uri u){
+  try(InputStream in=getContentResolver().openInputStream(u)){
+   if(in==null)return null;
+   byte[] b=new byte[16]; int n=in.read(b); if(n<12)return null;
+   String a4=new String(b,4,4,"US-ASCII"), z4=new String(b,0,4,"US-ASCII"), e4=new String(b,8,4,"US-ASCII");
+   if((b[0]&255)==0xFF&&(b[1]&255)==0xD8)return "image/jpeg";
+   if((b[0]&255)==0x89&&b[1]==0x50&&b[2]==0x4E&&b[3]==0x47)return "image/png";
+   if(z4.startsWith("GIF8"))return "image/gif";
+   if(z4.equals("RIFF")&&e4.equals("WEBP"))return "image/webp";
+   if(a4.equals("ftyp")){ if(e4.startsWith("heic")||e4.startsWith("heix")||e4.startsWith("mif1"))return "image/heic"; if(e4.startsWith("avif"))return "image/avif"; if(e4.startsWith("qt"))return "video/quicktime"; return "video/mp4"; }
+   if((b[0]&255)==0x1A&&(b[1]&255)==0x45&&(b[2]&255)==0xDF&&(b[3]&255)==0xA3)return "video/webm";
+   if(z4.equals("RIFF")&&e4.equals("AVI "))return "video/x-msvideo";
+  }catch(Exception ex){}
+  return null;
  }
  void poll(int n){
   web.evaluateJavascript("document.body&&document.body.classList.contains('ext')?1:0",v->{
