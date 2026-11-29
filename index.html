@@ -1276,8 +1276,38 @@ var OCRW=null;
 function loadScr(u){return new Promise((ok,no)=>{if(document.querySelector('script[data-u="'+u+'"]'))return ok();const e=document.createElement('script');e.src=u;e.dataset.u=u;e.onload=ok;e.onerror=()=>no(new Error('load failed'));document.head.append(e)})}
 async function ocrRun(cv){if(!window.Tesseract){await loadScr(new URL('lib/tesseract.min.js',location.href).href)}if(!OCRW){toast(LB('جارٍ تجهيز محرك التعرّف على الحروف …','Preparing OCR engine …'));OCRW=await Tesseract.createWorker('ara+eng+fra',1,Object.assign({gzip:true},window.__TESS||{}))}return (await OCRW.recognize(cv)).data.text}
 function txClean(s){return String(s).normalize('NFKC').replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF\u00AD\u061C]/g,'').replace(/[\u06D6-\u06ED\u0640]/g,'').replace(/\u00A0/g,' ')}
-function badText(s){s=String(s||'').trim();if(s.length<3)return true;const n=s.length,pu=cntRe(s,/[\uE000-\uF8FF\uFFFD]/g),ar=cntRe(s,AR_RE),moj=cntRe(s,/[\u00C0-\u00FF]/g),let_=cntRe(s,LETRE);return pu>n*.12||(!ar&&moj>n*.25)||let_<n*.35}
-function pageText(tc){
+/* ===== سلامة النص العربي المستخرج من PDF: كشف العكس والتشويه ===== */
+const arNorm=w=>w.replace(/[\u064B-\u065F\u0670]/g,'').replace(/[أإآٱ]/g,'ا').replace(/ى/g,'ي').replace(/ة/g,'ه');
+const AR_COMMON=new Set('في من علي الي عن ان او مع قد لم لن لا ما هذا هذه ذلك تلك التي الذي الذين كان كانت يكون هو هي هم بين حتي كل بعد قبل عند اي اذا ثم لكن كما فقط جدا بعض غير اكثر انه انها لها له به بها منه منها فيه فيها عليه عليها اليه ايضا حيث خلال عبر دون ضد نحو لدي سوف يتم تم قال'.split(' '));
+const AR_WORD_RE=/[\u0621-\u064A\u064B-\u065F\u0670\u0671-\u06D3]+/g;
+function arStat(t){
+ const w=(String(t).match(AR_WORD_RE)||[]).map(arNorm).filter(x=>x);
+ let com=0,al=0,rcom=0,rend=0,tl=0,al_=0;
+ for(const x of w){
+  for(const ch of x){al_++;if('اليمونهربت'.indexOf(ch)>=0)tl++}
+  if(AR_COMMON.has(x))com++;
+  if(x.length>3&&x.startsWith('ال'))al++;
+  if(x.length>=2&&!AR_COMMON.has(x)&&AR_COMMON.has([...x].reverse().join('')))rcom++;
+  if(x.length>3&&x.endsWith('لا'))rend++;
+ }
+ const n=Math.max(1,w.length);
+ return{n:w.length,score:(com+al)/n,rscore:(rcom+rend)/n,top:tl/Math.max(1,al_)};
+}
+function arRepair(t){
+ if(!t)return t;
+ const st=arStat(t);
+ if(st.n<8||st.score>=0.12)return t;               /* يبدو عربياً سليماً */
+ if(st.rscore>=0.10){                               /* حروف الكلمات معكوسة (ترتيب بصري) */
+  const f=t.replace(AR_WORD_RE,w=>[...w].reverse().join(''));
+  const sf=arStat(f);
+  if(sf.score>st.score*2&&sf.score>=0.1)return f;
+ }
+ return t;
+}
+const arGarbled=t=>{const st=arStat(t);return st.n>=25&&st.score<0.04&&st.rscore<0.04&&st.top<0.5};
+function badText(s){s=String(s||'').trim();if(s.length<3)return true;const n=s.length,pu=cntRe(s,/[\uE000-\uF8FF\uFFFD]/g),ar=cntRe(s,AR_RE),moj=cntRe(s,/[\u00C0-\u00FF]/g),let_=cntRe(s,LETRE);return pu>n*.12||(!ar&&moj>n*.25)||let_<n*.35||arGarbled(s)}
+function pageText(tc){return arRepair(pageText0(tc))}
+function pageText0(tc){
  let L=[];for(const it of tc.items){if(!it.transform)continue;const s=txClean(it.str||'');if(s==='')continue;L.push({s,x:it.transform[4],y:it.transform[5],w:it.width||0,h:Math.abs(it.transform[3])||Math.abs(it.transform[0])||it.height||10})}
  if(!L.length)return '';
  const H=(()=>{const b=L.map(a=>a.h).sort((p,q)=>p-q);return b[b.length>>1]||10})();
@@ -2295,7 +2325,7 @@ function ttsBuild(){let p=document.getElementById('tts');if(!p){p=document.creat
  '<button class="tib" id="t_cfg" aria-expanded="false" aria-label="'+st+'" title="'+st+'">'+tsvg('sliders',19)+'</button><button class="tib" id="t_x" aria-label="'+cl+'" title="'+cl+'">'+tsvg('x',19)+'</button></div>'+
  '<div class="tbd"><div class="tlab"><span class="eq"><i></i><i></i><i></i><i></i></span><span>'+LB('النص المقروء','Now reading')+'</span></div><div class="tnow mut" id="t_now"></div>'+
  '<div class="tprg"><div class="tpr"><i></i></div><div class="tm"><span id="t_pos">0 / 0</span><span id="t_rate"></span></div></div>'+
- '<div class="tc">'+B('t_stop','stop',LB('إيقاف','Stop'),'sm')+B('t_prev','prev',LB('السابق','Previous'))+B('t_play','play',LB('تشغيل','Play'),'big')+B('t_next','next',LB('التالي','Next'))+B('t_replay','replay',LB('إعادة الجملة','Replay'),'sm')+B('t_dl','download',LB('تنزيل الصوت','Download audio'),'sm')+'</div>'+
+ '<div class="tc">'+B('t_stop','stop',LB('إيقاف','Stop'),'sm')+B('t_prev','prev',LB('السابق','Previous'))+B('t_play','play',LB('تشغيل','Play'),'big')+B('t_next','next',LB('التالي','Next'))+B('t_replay','replay',LB('إعادة الجملة','Replay'),'sm')+B('t_dl','download',LB('تنزيل الصوت','Download audio'),'sm')+'</div>'+'<button id="t_ocr" style="display:block;margin:12px auto 0;border:0;border-radius:12px;padding:10px 18px;font:inherit;font-weight:700;font-size:.85rem;color:#fff;background:linear-gradient(135deg,#ff4d5e,#b3002a);cursor:pointer">'+LB('النص غير مطابق للمستند؟ تعرّف ضوئي (OCR)','Text differs from the document? Run OCR')+'</button>'+
  '<div class="tsp">'+SP.map(v=>'<button class="chp" data-r="'+v+'">'+v+'×</button>').join('')+'</div>'+
  '<div class="tset"><div class="tsw"><div class="tsi">'+
  '<div class="tsec"><h4>'+LB('اللغة والصوت','Language & voice')+'</h4>'+
@@ -2311,7 +2341,19 @@ function ttsBuild(){let p=document.getElementById('tts');if(!p){p=document.creat
  const g=id=>document.getElementById(id);g('t_lang').value=cfg.lang;g('t_scope').value=cfg.scope;g('t_ar').value=cfg.ar;g('t_en2').value=cfg.en;g('t_fr2').value=cfg.fr;['t_lang','t_scope','t_ar','t_en2','t_fr2'].forEach(ttsSegBuild);
  const sv=(k,v)=>{ttsCfg()[k]=v;ttsDirty()},rf=e=>e.style.setProperty('--p',((e.value-e.min)/(e.max-e.min)*100)+'%');
  const rl=()=>{const c=ttsCfg();g('t_rate').textContent=g('t_rv').textContent=c.rate.toFixed(2)+'×';g('t_pv').textContent=c.pitch.toFixed(2);g('t_vv').textContent=Math.round(c.vol*100)+'%';['t_r','t_p','t_v'].forEach(i=>rf(g(i)));p.querySelectorAll('.chp').forEach(b=>b.classList.toggle('on',Math.abs(+b.dataset.r-c.rate)<.001))};
- g('t_x').onclick=()=>ttsHide();g('t_play').onclick=ttsPlay;g('t_prev').onclick=()=>ttsSkip(-1);g('t_next').onclick=()=>ttsSkip(1);g('t_replay').onclick=()=>ttsSkip(0);g('t_dl').onclick=ttsDownload;g('t_stop').onclick=()=>{ttsStop();const e=g('t_now');e.className='tnow mut';e.textContent=LB('اضغط تشغيل للبدء.','Press play to start.')};
+ g('t_x').onclick=()=>ttsHide();g('t_play').onclick=ttsPlay;g('t_prev').onclick=()=>ttsSkip(-1);g('t_next').onclick=()=>ttsSkip(1);g('t_replay').onclick=()=>ttsSkip(0);g('t_dl').onclick=ttsDownload;
+  g('t_ocr').onclick=async()=>{
+   const r=cur;
+   if(!r||!r.ocrPage){toast(LB('التعرّف الضوئي متاح لملفات PDF فقط','OCR works for PDF files only'));return}
+   const cfg=ttsCfg(),N=r.pages||1,c=r.page||1;
+   const pages=cfg.scope==='all'?Array.from({length:N},(_,i)=>i+1):cfg.scope==='page'?[c]:Array.from({length:Math.max(0,N-c+1)},(_,i)=>c+i);
+   ttsStop();let ok=0,n=0;
+   for(const p of pages){
+    toast(LB('جارٍ التعرّف الضوئي على الصفحة ','OCR on page ')+p+'  ('+(++n)+' / '+pages.length+')');
+    try{if(await r.ocrPage(p))ok++}catch(e){}
+   }
+   toast(ok?LB('تم. اضغط تشغيل لقراءة النص الجديد المطابق للمستند.','Done. Press play to read the new text.'):LB('تعذّر التعرّف الضوئي على الصفحات.','OCR could not read the pages.'));
+  };g('t_stop').onclick=()=>{ttsStop();const e=g('t_now');e.className='tnow mut';e.textContent=LB('اضغط تشغيل للبدء.','Press play to start.')};
  const cf=g('t_cfg'),cfSync=()=>{const o=p.classList.contains('cf');cf.classList.toggle('on',o);cf.setAttribute('aria-expanded',o)};
  cf.onclick=()=>{p.classList.toggle('cf');cfSync();setTimeout(()=>{ttsPlace(p);if(p.classList.contains('cf')){const t=p.querySelector('.tset');t&&t.scrollIntoView({block:'nearest',behavior:'smooth'})}},280)};cfSync();
  g('t_lang').onchange=e=>{sv('lang',e.target.value);ttsVoiceList(ttsEff());ttsNote(ttsEff(),ttsPick(ttsEff()))};g('t_scope').onchange=e=>sv('scope',e.target.value);
@@ -2771,7 +2813,7 @@ body.mv-edit #mvEye{display:flex}
   stage.append(m);media=m;
   if(it.kind==='vid'){m.play().catch(()=>{});syncVid()}
  }
- function fail(){root.classList.remove('mv-on');document.body.classList.remove('mv-edit')}
+ function fail(){root.classList.remove('mv-load');hint(T('تعذّر عرض هذا الملف، يمكنك فتحه في التعديل','Cannot preview this file – you can still open it in Edit'),false);clearTimeout(st.ht);st.ht=setTimeout(()=>hintEl.classList.remove('mv-show'),3500)}
  function go(d){const n=st.i+d;if(n<0||n>=st.items.length)return;st.i=n;render()}
  function edit(){
   if(media&&media.tagName==='VIDEO')try{media.pause()}catch(e){}
@@ -2786,6 +2828,25 @@ body.mv-edit #mvEye{display:flex}
   apply();showUi();
  }
  window.__mvBack=function(){if(st.edit){view();return true}return false};
+ async function sniff(u){
+  try{
+   const r=await fetch(u,{headers:{Range:'bytes=0-63'}});
+   const rd=r.body&&r.body.getReader?r.body.getReader():null;
+   let b;
+   if(rd){const x=await rd.read();b=x.value||new Uint8Array(0);try{rd.cancel()}catch(e){}}
+   else b=new Uint8Array(await r.arrayBuffer());
+   const s=(i,n)=>String.fromCharCode.apply(null,[...b.subarray(i,i+n)]);
+   if(b[0]===0xFF&&b[1]===0xD8)return 'img';
+   if(b[0]===0x89&&s(1,3)==='PNG')return 'img';
+   if(s(0,3)==='GIF'||s(0,2)==='BM')return 'img';
+   if(s(0,4)==='RIFF'&&s(8,4)==='WEBP')return 'img';
+   if(s(4,4)==='ftyp'){return /^(avif|avis|heic|heix|mif1)/.test(s(8,4))?'':'vid'}
+   if(b[0]===0x1A&&b[1]===0x45&&b[2]===0xDF&&b[3]===0xA3)return 'vid';
+   if(s(0,4)==='RIFF'&&s(8,4)==='AVI ')return 'vid';
+   if(s(0,4)==='OggS'||s(0,3)==='FLV')return 'vid';
+  }catch(e){}
+  return '';
+ }
  async function blobOf(u){const r=await fetch(u);return URL.createObjectURL(await r.blob())}
  function add(it,first){
   if(!root)build();
@@ -2803,10 +2864,11 @@ body.mv-edit #mvEye{display:flex}
  }
  const orig=window.openFromNative;
  window.openFromNative=async function(u,n,t,first){
-  const k=kind(n,t);let it=null;
+  let k=kind(n,t);
+  if(!k&&document.body){k=await sniff(u)}
+  let it=null;
   if(k&&document.body){it={name:n||'file',kind:k,u,src:k==='vid'?u:null};add(it,first===true)}
-  const r=await orig.apply(this,arguments);
-  return r;
+  return orig.apply(this,arguments);
  };
 })();
 </script>
