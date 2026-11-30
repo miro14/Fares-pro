@@ -2115,7 +2115,7 @@ function relayout(r,keep){
  if(r.rerender)r.rerender();
  setUI();
 }
-const openMany=l=>[...l].forEach(openFile);
+const openMany=l=>{try{window.__mvFiles&&window.__mvFiles([...l])}catch(e){}[...l].forEach(openFile)};
 
 $('#bOpen').onclick=$('#bOpen2').onclick=()=>$('#fi').click();
 $('#fi').onchange=e=>{openMany(e.target.files);e.target.value=''};
@@ -2208,6 +2208,16 @@ function ttsLoad(){try{VOICES=speechSynthesis.getVoices()||[]}catch(e){VOICES=[]
 function ttsPick(lang){const cfg=ttsCfg(),vs=VOICES.filter(v=>tN(v.lang).toLowerCase().startsWith(lang)),sc=v=>(/natural|neural|online/i.test(v.name)?3:0)+(/google/i.test(v.name)?1:0)+(v.localService?0:.5);if(lang==='ar'&&cfg.ar==='dz'&&!cfg.v.ar){const dz=VOICES.filter(v=>/-dz$/i.test(tN(v.lang))||/algeri|\u0627\u0644\u062c\u0632\u0627\u0626\u0631/i.test(v.name));if(dz.length)return{v:dz.sort((a,b)=>sc(b)-sc(a))[0],exact:true}}const pin=cfg.v[lang];if(pin){const v=vs.find(x=>x.voiceURI===pin);if(v)return{v,exact:true}}const pr=TPREF[lang][cfg[lang]];for(const p of pr){const m=vs.filter(v=>tN(v.lang).toLowerCase()===p.toLowerCase());if(m.length)return{v:m.sort((a,b)=>sc(b)-sc(a))[0],exact:p===pr[0]}}return{v:vs.sort((a,b)=>sc(b)-sc(a))[0]||null,exact:false}}
 function ttsDetect(s){const a=(s.match(/[\u0600-\u06FF\u0750-\u077F]/g)||[]).length,l=(s.match(/[A-Za-z\u00C0-\u00FF]/g)||[]).length;if(a&&a>=l*.6)return'ar';const w=' '+s.toLowerCase()+' ',fr=(w.match(/ (le|la|les|des|une|est|et|que|pour|dans|sur|avec|pas|qui|au|aux|du|ce|cette|nous|vous|sont|été|être|plus) /g)||[]).length+(w.match(/[éèêàçùôîâœ]/g)||[]).length,en=(w.match(/ (the|and|of|to|is|in|that|it|for|with|as|are|was|this|be|on|by|from) /g)||[]).length;return fr>en?'fr':'en'}
 function ttsChunks(txt,p){const o=[],t=String(txt||'').replace(/https?:\/\/\S+/g,' ').replace(/\u0640/g,'').replace(/\s+/g,' ').trim();let b='';((t.match(/[^.!?\u061F\u06D4\u2026:;\u061B\u060C]+[.!?\u061F\u06D4\u2026:;\u061B\u060C]*/g))||[t]).forEach(x=>{x=x.trim();if(!x)return;if(b&&(b+' '+x).length>200){o.push({p,t:b});b=x}else b=b?b+' '+x:x;while(b.length>260){let k=b.lastIndexOf(' ',240);if(k<80)k=240;o.push({p,t:b.slice(0,k)});b=b.slice(k).trim()}});if(b)o.push({p,t:b});return o}
+async function ttsLazyQueue(r,scope){
+ const N=r.pages||1,c=r.page||1,q=[];let next=scope==='all'?1:c;
+ const add=async p=>{
+  if(r.ensureText)await r.ensureText(p);
+  const tx=r.pageText(p);
+  if(r.fixText&&badText(tx))q.push({p,t:null,ocr:true});else q.push(...ttsChunks(tx,p));
+ };
+ while(next<=N&&!q.length){await add(next);next++}
+ return{q,next,N,add};
+}
 async function ttsQueue(scope){const r=cur;if(scope==='sel'){let x=String(getSelection()||'').trim();const ta=r.panel.querySelector('textarea');if(!x&&ta&&ta.selectionEnd>ta.selectionStart)x=ta.value.slice(ta.selectionStart,ta.selectionEnd);if(x)return ttsChunks(x,0);scope='page'}
  if(r.pageText){const N=r.pages||1,c=r.page||1;if(scope==='page'){if(r.ensureText)await r.ensureText(c)}else if(r.indexText)await r.indexText();const from=scope==='all'?1:c,to=scope==='page'?c:N,q=[];for(let i=from;i<=to;i++){const tx=r.pageText(i);if(r.fixText&&badText(tx))q.push({p:i,t:null,ocr:true});else q.push(...ttsChunks(tx,i))}return q}
  return ttsChunks(r.text?r.text():'',0)}
@@ -2219,7 +2229,7 @@ function ttsMark(t,i,l){const e=document.getElementById('t_now');if(!e)return;
 function ttsNote(lang,pk){const n=document.getElementById('t_note');if(!n)return;const cfg=ttsCfg();let m='',w=false;if(!window.speechSynthesis){m=LB('المتصفح لا يدعم القراءة الصوتية','Speech is not supported here');w=true}else if(!pk||!pk.v){m=LB('لا يوجد صوت لهذه اللغة على جهازك. ثبّت صوتًا من إعدادات النظام (تحويل النص إلى كلام).','No voice for this language on your device. Install one in system text-to-speech settings.');w=true}else{m=LB('الصوت: ','Voice: ')+pk.v.name+' ('+tN(pk.v.lang)+')';if(lang==='ar'&&cfg.ar==='dz'){if(!cfg.v.ar&&(/-dz$/i.test(tN(pk.v.lang))||/algeri|\u0627\u0644\u062c\u0632\u0627\u0626\u0631/i.test(pk.v.name)))m='\u2714 '+LB('صوت جزائري مفعّل: ','Algerian voice active: ')+pk.v.name;else if(!cfg.v.ar){m+=' — '+LB('لا يوجد صوت جزائري مثبّت على جهازك فاستُخدم أقرب صوت مغاربي/عربي. لتفعيله: في ويندوز ثبّت «العربية (الجزائر)» من الإعدادات ← الوقت واللغة ← الكلام، أو افتح الأداة في Microsoft Edge. في أندرويد: إعدادات تحويل النص إلى كلام ← محرك Google ← تثبيت بيانات الصوت.','No Algerian voice installed, closest Maghrebi/Arabic voice used. Windows: Settings > Time & language > Speech > add Arabic (Algeria), or use Microsoft Edge. Android: Text-to-speech settings > Google > install voice data.');w=true}}}n.textContent=m;n.classList.toggle('warn',w);const cb=document.getElementById('t_cfg'),pp=document.getElementById('tts');if(cb)cb.classList.toggle('warn',w);if(w&&pp&&!pp._wa){pp._wa=1;pp.classList.add('cf');if(cb){cb.classList.add('on');cb.setAttribute('aria-expanded','true')}}}
 function ttsVoiceList(lang){const sel=document.getElementById('t_voice');if(!sel)return;const cfg=ttsCfg();sel.textContent='';const o0=document.createElement('option');o0.value='';o0.textContent=LB('تلقائي (الأفضل)','Automatic (best)');sel.append(o0);VOICES.filter(v=>tN(v.lang).toLowerCase().startsWith(lang)).sort((a,b)=>a.lang.localeCompare(b.lang)).forEach(v=>{const o=document.createElement('option');o.value=v.voiceURI;o.textContent=v.name+' · '+tN(v.lang);sel.append(o)});sel.value=cfg.v[lang]||'';if(sel.value!==(cfg.v[lang]||''))sel.value='';sel.dataset.l=lang;ttsSegBuild('t_voice')}
 function ttsEff(){const c=ttsCfg();return c.lang!=='auto'?c.lang:(TTS&&TTS.lg)||S.lang||'ar'}
-function ttsSpeak(i){const T=TTS;if(!T||!T.on)return;if(i>=T.q.length||i<0){ttsStop(true);return}if(cur!==T.rec){ttsStop();return}const c=T.q[i];if(c.ocr){const tk=++TK;ttsMark(LB('جارٍ التعرّف على نص الصفحة ','Recognizing page ')+c.p+' …');T.i=i;Promise.race([T.rec.fixText(c.p),new Promise((_,no)=>setTimeout(()=>no(new Error('timeout')),60000))]).catch(e=>{if(!T.warned){T.warned=1;toast(LB('تعذّر التعرّف الضوئي على بعض الصفحات، سيُقرأ النص المتاح.','OCR failed on some pages; the available text will be read.'))}}).then(()=>{if(tk!==TK||TTS!==T||!T.on)return;T.q.splice(i,1,...ttsChunks(T.rec.pageText(c.p),c.p));ttsSpeak(i)});return}const cfg=ttsCfg(),lang=cfg.lang==='auto'?ttsDetect(c.t):cfg.lang,pk=ttsPick(lang),tok=++TK,u=new SpeechSynthesisUtterance(lang==='ar'&&cfg.ar==='dz'?ttsDz(c.t):c.t);T.i=i;T.lg=lang;T.paused=false;if(pk.v){u.voice=pk.v;u.lang=pk.v.lang}else u.lang=lang==='ar'&&cfg.ar==='dz'?'ar-DZ':{ar:'ar-SA',en:'en-US',fr:'fr-FR'}[lang];u.rate=cfg.rate;u.pitch=cfg.pitch;u.volume=cfg.vol;
+function ttsSpeak(i){const T=TTS;if(!T||!T.on)return;if(i>=T.q.length||i<0){if(i>=T.q.length&&T.loading){setTimeout(()=>{if(TTS===T&&T.on)ttsSpeak(i)},200);return}ttsStop(true);return}if(cur!==T.rec){ttsStop();return}const c=T.q[i];if(c.ocr){const tk=++TK;ttsMark(LB('جارٍ التعرّف على نص الصفحة ','Recognizing page ')+c.p+' …');T.i=i;Promise.race([T.rec.fixText(c.p),new Promise((_,no)=>setTimeout(()=>no(new Error('timeout')),60000))]).catch(e=>{if(!T.warned){T.warned=1;toast(LB('تعذّر التعرّف الضوئي على بعض الصفحات، سيُقرأ النص المتاح.','OCR failed on some pages; the available text will be read.'))}}).then(()=>{if(tk!==TK||TTS!==T||!T.on)return;T.q.splice(i,1,...ttsChunks(T.rec.pageText(c.p),c.p));ttsSpeak(i)});return}const cfg=ttsCfg(),lang=cfg.lang==='auto'?ttsDetect(c.t):cfg.lang,pk=ttsPick(lang),tok=++TK,u=new SpeechSynthesisUtterance(lang==='ar'&&cfg.ar==='dz'?ttsDz(c.t):c.t);T.i=i;T.lg=lang;T.paused=false;if(pk.v){u.voice=pk.v;u.lang=pk.v.lang}else u.lang=lang==='ar'&&cfg.ar==='dz'?'ar-DZ':{ar:'ar-SA',en:'en-US',fr:'fr-FR'}[lang];u.rate=cfg.rate;u.pitch=cfg.pitch;u.volume=cfg.vol;
  u.onboundary=e=>{if(tok===TK&&e.name!=='sentence')ttsMark(c.t,e.charIndex,e.charLength)};
  u.onend=()=>{if(tok===TK)ttsSpeak(i+1)};
  u.onerror=e=>{if(tok!==TK||e.error==='canceled'||e.error==='interrupted')return;toast(LB('تعذّرت القراءة: ','Speech failed: ')+(e.error||''));ttsStop()};
@@ -2277,7 +2287,7 @@ function ttsBtn(){const b=document.getElementById('t_play');if(!b)return;const o
 function ttsCancel(){TK++;try{speechSynthesis.cancel()}catch(e){}}
 function ttsStop(done){ttsCancel();kaStop();if(TTS){TTS.on=false;TTS.paused=false}const e=document.getElementById('t_now');if(e&&done){e.className='tnow mut';e.textContent=LB('انتهت القراءة.','Reading finished.')}ttsBtn()}
 function ttsStopIf(){if(TTS&&TTS.on&&cur!==TTS.rec)ttsStop()}
-async function ttsStart(){kaStart();if(!window.speechSynthesis||!cur)return toast(LB('القراءة الصوتية غير مدعومة','Speech not supported'));ttsLoad();const rec=cur,cfg=ttsCfg();ttsCancel();const q=await ttsQueue(cfg.scope);if(!q.length){const e=document.getElementById('t_now');e.className='tnow mut';e.textContent=LB('لا يوجد نص قابل للقراءة (قد يكون الملف صورًا ممسوحة ضوئيًا).','No readable text (the file may be a scanned image).');return}TTS={q,i:0,on:true,paused:false,rec,lg:null};setTimeout(()=>ttsSpeak(0),60)}
+async function ttsStart(){kaStart();if(!window.speechSynthesis||!cur)return toast(LB('القراءة الصوتية غير مدعومة','Speech not supported'));ttsLoad();const rec=cur,cfg=ttsCfg();ttsCancel();let lazy=null,q;if((cfg.scope==='here'||cfg.scope==='all')&&rec.pageText&&rec.ensureText&&(rec.pages||1)>1){lazy=await ttsLazyQueue(rec,cfg.scope);q=lazy.q}else q=await ttsQueue(cfg.scope);if(!q.length){const e=document.getElementById('t_now');e.className='tnow mut';e.textContent=LB('لا يوجد نص قابل للقراءة (قد يكون الملف صورًا ممسوحة ضوئيًا).','No readable text (the file may be a scanned image).');return}TTS={q,i:0,on:true,paused:false,rec,lg:null};if(lazy&&lazy.next<=lazy.N){const T=TTS;T.loading=true;(async()=>{try{for(let p=lazy.next;p<=lazy.N&&TTS===T&&T.on;p++)await lazy.add(p)}catch(e){}T.loading=false})()}setTimeout(()=>ttsSpeak(0),60)}
 function ttsPlay(){if(!TTS||!TTS.on){ttsStart();return}if(TTS.paused){TTS.on=true;ttsSpeak(TTS.i)}else{TTS.paused=true;ttsCancel();ttsBtn()}}
 function ttsSkip(d){if(!TTS||!TTS.on)return;ttsCancel();const i=Math.max(0,TTS.i+d);TTS.paused=false;setTimeout(()=>ttsSpeak(i),60)}
 window.__ttsDl=function(d,t,st,code){
@@ -2715,7 +2725,7 @@ body.mv-edit #mvEye{display:flex}
   document.body.append(root);
   stage=$('.mvs');ttl=$('.mv-ttl');cnt=$('.mv-cnt');seek=$('.mv-sk');tcur=$('.mv-cur');tdur=$('.mv-dur');bPlay=$('.mv-btn.mv-play');bMute=$('.mv-mute');bRot=$('.mv-rot');hintEl=$('.mv-hint');bRot.style.display=window.AndroidUi?'':'none';
   eye=document.createElement('button');eye.id='mvEye';eye.innerHTML=I.eye+'<span>'+T('عرض','View')+'</span>';eye.onclick=()=>view();document.body.append(eye);
-  $('.mv-x').onclick=()=>{try{window.AndroidUi&&AndroidUi.close?AndroidUi.close():history.back()}catch(e){}};
+  $('.mv-x').onclick=()=>{if(!document.body.classList.contains('ext')){closeViewer();return}try{window.AndroidUi&&AndroidUi.close?AndroidUi.close():history.back()}catch(e){}};
   $('.mv-edit').onclick=()=>edit();
   $('.mv-nav.mv-p').onclick=e=>{e.stopPropagation();go(-1)};$('.mv-nav.mv-n').onclick=e=>{e.stopPropagation();go(1)};
   $('.mv-center').onclick=e=>{e.stopPropagation();togglePlay()};bPlay.onclick=e=>{e.stopPropagation();togglePlay()};
@@ -2827,7 +2837,7 @@ body.mv-edit #mvEye{display:flex}
   if(media&&media.tagName==='VIDEO'){syncVid()}
   apply();showUi();
  }
- window.__mvBack=function(){if(st.edit){view();return true}return false};
+ window.__mvBack=function(){if(st.edit){view();return true}if(root&&root.classList.contains('mv-on')&&!document.body.classList.contains('ext')){closeViewer();return true}return false};
  async function sniff(u){
   try{
    const r=await fetch(u,{headers:{Range:'bytes=0-63'}});
@@ -2848,6 +2858,24 @@ body.mv-edit #mvEye{display:flex}
   return '';
  }
  async function blobOf(u){const r=await fetch(u);return URL.createObjectURL(await r.blob())}
+ function startSession(items){
+  if(!root)build();
+  if(media){try{media.pause()}catch(e){}}
+  st.items=items;st.i=0;st.edit=false;document.body.classList.remove('mv-edit');
+  root.classList.add('mv-on');render();st.last=Date.now();
+ }
+ function closeViewer(){
+  if(media){try{media.pause()}catch(e){}}
+  if(root)root.classList.remove('mv-on');
+  try{window.AndroidUi&&AndroidUi.orient&&AndroidUi.orient('auto')}catch(e){}
+ }
+ /* التطبيق الكامل: أي صورة/فيديو يُفتح (من زر الفتح أو السحب والإفلات) يظهر أولاً في العارض */
+ window.__mvFiles=function(files){
+  if(document.body.classList.contains('ext'))return;
+  const items=[];
+  for(const f of files){const k=kind(f.name,f.type);if(k)items.push({name:f.name,kind:k,u:null,src:URL.createObjectURL(f)})}
+  if(items.length)startSession(items);
+ };
  function add(it,first){
   if(!root)build();
   const now=Date.now();
