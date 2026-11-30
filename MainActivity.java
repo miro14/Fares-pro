@@ -64,7 +64,7 @@ static final String SAVE_JS="(function(){if(window.__saveHook)return;window.__sa
  static final String TTS_JS="(function(){ if(window.__ttsPoly||!window.AndroidTTS)return; window.__ttsPoly=1; var map={},n=0,vs=[],ss={}; function load(){try{vs=JSON.parse(AndroidTTS.voices()).map(function(v){return{name:v.name,voiceURI:v.name,lang:v.lang,localService:!!v.local,default:false}})}catch(e){vs=[]}} function U(t){this.text=t===undefined?'':String(t);this.lang='';this.voice=null;this.rate=1;this.pitch=1;this.volume=1;this.onend=null;this.onerror=null;this.onstart=null;this.onboundary=null} ss.speaking=false;ss.pending=false;ss.paused=false;ss.onvoiceschanged=null; ss.getVoices=function(){if(!vs.length)load();return vs}; ss.speak=function(u){ var id=++n;map[id]=u;ss.speaking=true; var v=(u.voice&&u.voice.name)||''; AndroidTTS.speak(id,u.text,u.lang||(u.voice&&u.voice.lang)||'',v,+u.rate||1,+u.pitch||1,u.volume==null?1:+u.volume); try{u.onstart&&u.onstart({})}catch(e){} }; ss.cancel=function(){map={};ss.speaking=false;try{AndroidTTS.cancel()}catch(e){}}; ss.pause=function(){};ss.resume=function(){}; window.__ttsEv=function(id,t){ var u=map[id];if(!u)return;delete map[id]; ss.speaking=Object.keys(map).length>0; try{if(t==='end'){u.onend&&u.onend({})}else{u.onerror&&u.onerror({error:'synthesis-failed'})}}catch(e){} }; window.__ttsVoicesChanged=function(){load();try{ss.onvoiceschanged&&ss.onvoiceschanged({})}catch(e){}}; try{window.SpeechSynthesisUtterance=U}catch(e){try{Object.defineProperty(window,'SpeechSynthesisUtterance',{value:U,configurable:true,writable:true})}catch(e2){}} try{window.speechSynthesis=ss}catch(e){} if(window.speechSynthesis!==ss){try{Object.defineProperty(window,'speechSynthesis',{value:ss,configurable:true,writable:true})}catch(e3){}} load(); })();";
  static final String SINGLE_JS="(function(){if(window.__single||!window.HTMLMediaElement)return;window.__single=1;var P=HTMLMediaElement.prototype,op=P.play,T=[];P.play=function(){var s=this;if(!s.loop&&!s.muted){if(T.indexOf(s)<0)T.push(s);for(var i=0;i<T.length;i++){var e=T[i];if(e!==s&&!e.paused&&!e.loop&&!e.muted){try{e.pause()}catch(x){}}}}return op.apply(this,arguments)}})();";
  static final String HOST="appassets.androidplatform.net";
- WebView web; boolean ready=false; int seq=0; ValueCallback<Uri[]> chooser; byte[] saveData; View customView; WebChromeClient.CustomViewCallback customCb; FrameLayout fsHolder; static MainActivity cur; boolean visible=false,askedNotif=false; OutputStream shareOut; File shareFile; String shareMime="*/*"; OutputStream saveOut; Uri saveUri; String saveName="",saveMime=""; List<String> dlPieces=new ArrayList<>(); List<File> dlFiles=new ArrayList<>(); int dlIdx=0,dlTok=0,dlFails=0,dlErr=0; AacEnc aac=null; boolean aacTried=false; File dlOut=null; ExecutorService ioExec=Executors.newSingleThreadExecutor(); java.util.Set<String> ttsPrompted=new java.util.HashSet<>(); boolean dlBusy=false; String dlName="audio"; boolean ext=false; TextToSpeech tts; boolean ttsReady=false; Runnable ttsPending; String ttsJs=TTS_JS;
+ WebView web; boolean ready=false; int seq=0; ValueCallback<Uri[]> chooser; byte[] saveData; View customView; WebChromeClient.CustomViewCallback customCb; FrameLayout fsHolder; static MainActivity cur; boolean visible=false,askedNotif=false; OutputStream shareOut; File shareFile; String shareMime="*/*"; OutputStream saveOut; Uri saveUri; String saveName="",saveMime=""; List<String> dlPieces=new ArrayList<>(); List<File> dlFiles=new ArrayList<>(); int dlIdx=0,dlTok=0,dlFails=0,dlErr=0; AacEnc aac=null; boolean aacTried=false; File dlOut=null; ExecutorService ioExec=Executors.newSingleThreadExecutor(); java.util.Set<String> ttsPrompted=new java.util.HashSet<>(); boolean dlBusy=false; String dlName="audio"; boolean ext=false; TextToSpeech tts; boolean ttsReady=false; Runnable ttsPending; String ttsJs=TTS_JS; String voiceKey=""; boolean voiceOk=false;
  final List<String[]> pending=new ArrayList<>(); final Map<String,Uri> opened=new HashMap<>();
 
  @Override protected void onCreate(Bundle b){
@@ -456,7 +456,7 @@ static final String SAVE_JS="(function(){if(window.__saveHook)return;window.__sa
   if(text.trim().isEmpty())return;
   tts.stop(); ttsPending=null;
   if(!langOk(lang,voice)){promptVoiceInstall(lang);dlJs("window.__ttsDl&&window.__ttsDl(0,0,'novoice')");return;}
-  setupDlVoice(lang,voice,rate,pitch);
+  setupDlVoice(lang,voice,rate,pitch); voiceKey="";
   dlFails=0; dlErr=0; aac=null; aacTried=false; dlPieces.clear(); dlFiles.clear();
   int max=Math.max(400,Math.min(1500,TextToSpeech.getMaxSpeechInputLength()-200));
   int o=0;
@@ -683,8 +683,12 @@ static final String SAVE_JS="(function(){if(window.__saveHook)return;window.__sa
   }catch(Exception ex){Toast.makeText(this,String.valueOf(ex.getMessage()),Toast.LENGTH_LONG).show();}
  }
  void doSpeak(int id,String text,String lang,String voice,float rate,float pitch,float vol){
-  if(!langOk(lang,voice)){promptVoiceInstall(lang);ev(id+":0:1","error");return;}
-  setupVoice(lang,voice,rate,pitch);
+  final String vk=lang+"|"+voice+"|"+rate+"|"+pitch;
+  if(!vk.equals(voiceKey)){
+   voiceOk=langOk(lang,voice);
+   if(voiceOk){setupVoice(lang,voice,rate,pitch);voiceKey=vk;}
+  }
+  if(!voiceOk){promptVoiceInstall(lang);ev(id+":0:1","error");voiceKey="";return;}
   Bundle pr=new Bundle(); pr.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME,Math.max(0f,Math.min(1f,vol)));
   if(text.isEmpty()){ev(id+":0:1","end");return;}
   int o=0,k=0;
