@@ -280,8 +280,15 @@ static final String SAVE_JS="(function(){if(window.__saveHook)return;window.__sa
   if(Intent.ACTION_VIEW.equals(a)&&i.getData()!=null)us.add(i.getData());
   else if(Intent.ACTION_SEND.equals(a)){Uri u=i.getParcelableExtra(Intent.EXTRA_STREAM);if(u!=null)us.add(u);}
   else if(Intent.ACTION_SEND_MULTIPLE.equals(a)){ArrayList<Uri> l=i.getParcelableArrayListExtra(Intent.EXTRA_STREAM);if(l!=null)us.addAll(l);}
+  /* بعض مديري الملفات يمرّرون الرابط عبر ClipData أو EXTRA_STREAM بدل data */
+  if(us.isEmpty()&&Intent.ACTION_VIEW.equals(a)){Uri u=i.getParcelableExtra(Intent.EXTRA_STREAM);if(u!=null)us.add(u);}
+  if(us.isEmpty()&&(Intent.ACTION_VIEW.equals(a)||Intent.ACTION_SEND.equals(a)||Intent.ACTION_SEND_MULTIPLE.equals(a))){
+   ClipData cd=i.getClipData();
+   if(cd!=null)for(int k=0;k<cd.getItemCount();k++){Uri u=cd.getItemAt(k).getUri();if(u!=null)us.add(u);}
+  }
+  final String itype=i.getType();
   boolean first=true;
-  for(Uri u:us){String id=String.valueOf(seq++);opened.put(id,u);pending.add(new String[]{"https://"+HOST+"/opened/"+id,name(u),type(u),first?"true":"false"});first=false;}
+  for(Uri u:us){String id=String.valueOf(seq++);opened.put(id,u);String tt=type(u); if((tt.isEmpty()||"application/octet-stream".equals(tt))&&itype!=null&&itype.indexOf('/')>0&&!itype.startsWith("*/")&&!itype.endsWith("/*")&&!"application/octet-stream".equals(itype))tt=itype; pending.add(new String[]{"https://"+HOST+"/opened/"+id,name(u),tt,first?"true":"false"});first=false;}
   if(!us.isEmpty()){ext=true;web.setVisibility(View.INVISIBLE);web.postDelayed(()->web.setVisibility(View.VISIBLE),6000);}
   flush();
  }
