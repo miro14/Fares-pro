@@ -2890,6 +2890,19 @@ body.mv-edit #mvEye{display:flex}
   st.last=now;
   if(it.kind==='img'){blobOf(it.u).then(s=>{it.src=s;if(st.items[st.i]===it)render()}).catch(()=>{if(st.items[st.i]===it)fail()})}
  }
+ window.__mvEnsure=function(u,n,t,hint){
+  const diag=()=>({init:!!window.__mvInit,fn:typeof window.openFromNative,mv:!!document.getElementById('mv'),disp:root?getComputedStyle(root).display:'none',edit:st.edit,ext:document.body.classList.contains('ext'),items:st.items.length,ua:(navigator.userAgent.match(/Chrome\/[\d.]+/)||[''])[0]});
+  const shown=()=>!!root&&getComputedStyle(root).display!=='none';
+  if(st.edit||shown())return JSON.stringify({shown:true,forced:false});
+  const k=hint||kind(n,t);
+  if(!k)return JSON.stringify({shown:false,forced:false,diag:diag()});
+  try{
+   const it={name:n||'file',kind:k,u,src:k==='vid'?u:null};
+   startSession([it]);
+   if(k==='img'){blobOf(u).then(s=>{it.src=s;if(st.items[st.i]===it)render()}).catch(()=>{})}
+  }catch(e){return JSON.stringify({shown:false,forced:true,err:String(e),diag:diag()})}
+  return JSON.stringify({shown:shown(),forced:true,diag:diag()});
+ };
  const orig=window.openFromNative;
  window.openFromNative=async function(u,n,t,first){
   let k=kind(n,t);
