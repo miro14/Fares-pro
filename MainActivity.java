@@ -363,8 +363,26 @@ static final String SAVE_JS="(function(){if(window.__saveHook)return;window.__sa
   if(!ready)return;
   boolean any=!pending.isEmpty();
   if(any)poll(0);
+  final List<String[]> batch=new ArrayList<>(pending);
   for(String[] p:pending)web.evaluateJavascript("openFromNative("+JSONObject.quote(p[0])+","+JSONObject.quote(p[1])+","+JSONObject.quote(p[2])+","+(p.length>3?p[3]:"true")+")",null);
   pending.clear();
+  if(!batch.isEmpty())guardViewer(batch.get(0));
+ }
+ /* حماية: إن كان الملف صورة/فيديو ولم يظهر العارض خلال ثانية ونصف نشغّله بالقوة، وإن فشل نعرض رسالة تشخيص */
+ void guardViewer(final String[] it){
+  String t=it[2]==null?"":it[2];
+  final String hint=t.startsWith("video/")?"vid":((t.startsWith("image/")&&!t.contains("heic")&&!t.contains("heif"))?"img":"");
+  if(hint.isEmpty())return;
+  web.postDelayed(()->{
+   try{
+    web.evaluateJavascript("(function(){try{return window.__mvEnsure?window.__mvEnsure("+JSONObject.quote(it[0])+","+JSONObject.quote(it[1])+","+JSONObject.quote(t)+","+JSONObject.quote(hint)+"):'MISSING'}catch(e){return 'ERR '+e}})()",v->{
+     if(v==null)return;
+     String vv=v.replace("\\","");
+     if(vv.contains("\"shown\":true"))return;
+     Toast.makeText(MainActivity.this,"\u062a\u0634\u062e\u064a\u0635 \u0627\u0644\u0639\u0627\u0631\u0636: "+(v.length()>300?v.substring(0,300):v),Toast.LENGTH_LONG).show();
+    });
+   }catch(Exception e){}
+  },1500);
  }
  @Override protected void onActivityResult(int rc,int res,Intent d){
   if(rc==4){
