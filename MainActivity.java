@@ -3,6 +3,11 @@ import android.app.Activity;
 import android.print.PrintAttributes;
 import android.print.PrintDocumentAdapter;
 import android.print.PrintManager;
+import android.graphics.Matrix;
+import android.graphics.SurfaceTexture;
+import android.media.MediaPlayer;
+import android.view.Surface;
+import android.view.TextureView;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.IntentFilter;
@@ -64,7 +69,7 @@ static final String SAVE_JS="(function(){if(window.__saveHook)return;window.__sa
  static final String TTS_JS="(function(){ if(window.__ttsPoly||!window.AndroidTTS)return; window.__ttsPoly=1; var map={},n=0,vs=[],ss={}; function load(){try{vs=JSON.parse(AndroidTTS.voices()).map(function(v){return{name:v.name,voiceURI:v.name,lang:v.lang,localService:!!v.local,default:false}})}catch(e){vs=[]}} function U(t){this.text=t===undefined?'':String(t);this.lang='';this.voice=null;this.rate=1;this.pitch=1;this.volume=1;this.onend=null;this.onerror=null;this.onstart=null;this.onboundary=null} ss.speaking=false;ss.pending=false;ss.paused=false;ss.onvoiceschanged=null; ss.getVoices=function(){if(!vs.length)load();return vs}; ss.speak=function(u){ var id=++n;map[id]=u;ss.speaking=true; var v=(u.voice&&u.voice.name)||''; AndroidTTS.speak(id,u.text,u.lang||(u.voice&&u.voice.lang)||'',v,+u.rate||1,+u.pitch||1,u.volume==null?1:+u.volume); try{u.onstart&&u.onstart({})}catch(e){} }; ss.cancel=function(){map={};ss.speaking=false;try{AndroidTTS.cancel()}catch(e){}}; ss.pause=function(){};ss.resume=function(){}; window.__ttsEv=function(id,t){ var u=map[id];if(!u)return;delete map[id]; ss.speaking=Object.keys(map).length>0; try{if(t==='end'){u.onend&&u.onend({})}else{u.onerror&&u.onerror({error:'synthesis-failed'})}}catch(e){} }; window.__ttsVoicesChanged=function(){load();try{ss.onvoiceschanged&&ss.onvoiceschanged({})}catch(e){}}; try{window.SpeechSynthesisUtterance=U}catch(e){try{Object.defineProperty(window,'SpeechSynthesisUtterance',{value:U,configurable:true,writable:true})}catch(e2){}} try{window.speechSynthesis=ss}catch(e){} if(window.speechSynthesis!==ss){try{Object.defineProperty(window,'speechSynthesis',{value:ss,configurable:true,writable:true})}catch(e3){}} load(); })();";
  static final String SINGLE_JS="(function(){if(window.__single||!window.HTMLMediaElement)return;window.__single=1;var P=HTMLMediaElement.prototype,op=P.play,T=[];P.play=function(){var s=this;if(!s.loop&&!s.muted){if(T.indexOf(s)<0)T.push(s);for(var i=0;i<T.length;i++){var e=T[i];if(e!==s&&!e.paused&&!e.loop&&!e.muted){try{e.pause()}catch(x){}}}}return op.apply(this,arguments)}})();";
  static final String HOST="appassets.androidplatform.net";
- WebView web; boolean ready=false; int seq=0; ValueCallback<Uri[]> chooser; byte[] saveData; View customView; WebChromeClient.CustomViewCallback customCb; FrameLayout fsHolder; static MainActivity cur; boolean visible=false,askedNotif=false; OutputStream shareOut; File shareFile; String shareMime="*/*"; OutputStream saveOut; Uri saveUri; String saveName="",saveMime=""; List<String> dlPieces=new ArrayList<>(); List<File> dlFiles=new ArrayList<>(); int dlIdx=0,dlTok=0,dlFails=0,dlErr=0; AacEnc aac=null; boolean aacTried=false; File dlOut=null; ExecutorService ioExec=Executors.newSingleThreadExecutor(); java.util.Set<String> ttsPrompted=new java.util.HashSet<>(); boolean dlBusy=false; String dlName="audio"; boolean ext=false; TextToSpeech tts; boolean ttsReady=false; Runnable ttsPending; String ttsJs=TTS_JS; String voiceKey=""; boolean voiceOk=false;
+ WebView web; boolean ready=false; int seq=0; ValueCallback<Uri[]> chooser; byte[] saveData; FrameLayout host; TextureView tv; MediaPlayer mp; Surface nvSurface; Uri nvUri; int nvStartMs=0,nvVw=0,nvVh=0; volatile int nvPos=0,nvDur=0; volatile boolean nvReady=false,nvPlaying=false; Runnable nvTickR; View customView; WebChromeClient.CustomViewCallback customCb; FrameLayout fsHolder; static MainActivity cur; boolean visible=false,askedNotif=false; OutputStream shareOut; File shareFile; String shareMime="*/*"; OutputStream saveOut; Uri saveUri; String saveName="",saveMime=""; List<String> dlPieces=new ArrayList<>(); List<File> dlFiles=new ArrayList<>(); int dlIdx=0,dlTok=0,dlFails=0,dlErr=0; AacEnc aac=null; boolean aacTried=false; File dlOut=null; ExecutorService ioExec=Executors.newSingleThreadExecutor(); java.util.Set<String> ttsPrompted=new java.util.HashSet<>(); boolean dlBusy=false; String dlName="audio"; boolean ext=false; TextToSpeech tts; boolean ttsReady=false; Runnable ttsPending; String ttsJs=TTS_JS; String voiceKey=""; boolean voiceOk=false;
  final List<String[]> pending=new ArrayList<>(); final Map<String,Uri> opened=new HashMap<>();
 
  @Override protected void onCreate(Bundle b){
@@ -77,7 +82,24 @@ static final String SAVE_JS="(function(){if(window.__saveHook)return;window.__sa
      try{InputStream in=getContentResolver().openInputStream(u);String t=getContentResolver().getType(u);
       return new WebResourceResponse(t==null?"application/octet-stream":t,null,in);}catch(Exception e){return null;}})
    .build();
-  web=new WebView(this); setContentView(web);
+  web=new WebView(this);
+  host=new FrameLayout(this); host.setBackgroundColor(Color.BLACK);
+  tv=new TextureView(this); tv.setVisibility(View.GONE);
+  host.addView(tv,new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT));
+  host.addView(web,new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT));
+  setContentView(host);
+  tv.setSurfaceTextureListener(new TextureView.SurfaceTextureListener(){
+   @Override public void onSurfaceTextureAvailable(SurfaceTexture st,int w,int h){if(nvUri!=null&&mp==null)nvStart(new Surface(st));}
+   @Override public void onSurfaceTextureSizeChanged(SurfaceTexture st,int w,int h){nvFit();}
+   @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture st){return true;}
+   @Override public void onSurfaceTextureUpdated(SurfaceTexture st){}
+  });
+  tv.addOnLayoutChangeListener((vw0,l0,t0,r0,b0,ol0,ot0,or0,ob0)->nvFit());
+  nvTickR=new Runnable(){@Override public void run(){
+   if(mp==null)return;
+   try{nvPos=mp.getCurrentPosition();nvPlaying=mp.isPlaying();}catch(Exception e){}
+   web.postDelayed(this,250);
+  }};
   WebSettings s=web.getSettings(); s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true);
   s.setMediaPlaybackRequiresUserGesture(false); s.setAllowFileAccess(false); s.setBlockNetworkLoads(true);
   web.addJavascriptInterface(new Object(){
@@ -201,6 +223,23 @@ static final String SAVE_JS="(function(){if(window.__saveHook)return;window.__sa
    }
    @JavascriptInterface public void cancel(){ttsPending=null;runOnUiThread(()->{dlAbort();if(tts!=null&&!dlBusy)tts.stop();});}
   },"AndroidTTS");
+  web.addJavascriptInterface(new Object(){
+   @JavascriptInterface public boolean open(String url,double startSec){
+    int k=url==null?-1:url.indexOf("/opened/"); if(k<0)return false;
+    final Uri u=opened.get(url.substring(k+8)); if(u==null)return false;
+    final int ms=(int)(startSec*1000);
+    runOnUiThread(()->nvOpen(u,ms));
+    return true;
+   }
+   @JavascriptInterface public void play(){runOnUiThread(()->{try{if(mp!=null&&nvReady){mp.start();nvPlaying=true;}}catch(Exception e){}});}
+   @JavascriptInterface public void pause(){runOnUiThread(()->{try{if(mp!=null&&nvReady){mp.pause();nvPlaying=false;}}catch(Exception e){}});}
+   @JavascriptInterface public void seek(int ms){runOnUiThread(()->{try{if(mp!=null&&nvReady)mp.seekTo(ms);}catch(Exception e){}});}
+   @JavascriptInterface public void mute(boolean m){runOnUiThread(()->{try{if(mp!=null)mp.setVolume(m?0f:1f,m?0f:1f);}catch(Exception e){}});}
+   @JavascriptInterface public int pos(){return nvPos;}
+   @JavascriptInterface public int dur(){return nvDur;}
+   @JavascriptInterface public boolean playing(){return nvPlaying;}
+   @JavascriptInterface public void close(){runOnUiThread(()->nvClose());}
+  },"AndroidVideo");
   web.addJavascriptInterface(new Object(){
    @JavascriptInterface public boolean print(String name){
     final String job=(name==null||name.trim().isEmpty())?"document":name.trim();
@@ -726,9 +765,10 @@ static final String SAVE_JS="(function(){if(window.__saveHook)return;window.__sa
   }
  }
  @Override protected void onStart(){super.onStart();visible=true;}
- @Override protected void onStop(){visible=false;super.onStop();}
+ @Override protected void onStop(){visible=false;try{if(mp!=null&&nvPlaying){mp.pause();nvPlaying=false;}}catch(Exception e){}super.onStop();}
  @Override protected void onDestroy(){
   if(cur==this)cur=null;
+  nvClose();
   MediaService.shutdown();
   try{
    if(web!=null){
@@ -740,6 +780,55 @@ static final String SAVE_JS="(function(){if(window.__saveHook)return;window.__sa
   }catch(Exception e){}
   if(tts!=null){tts.stop();tts.shutdown();}
   super.onDestroy();
+ }
+ /* ===== مشغّل الفيديو الأصلي (MediaPlayer): يدعم ترميزات وصيغاً أكثر من مشغّل المتصفح الداخلي ===== */
+ void nvOpen(Uri u,int startMs){
+  nvClose();
+  nvUri=u; nvStartMs=startMs; nvReady=false; nvPlaying=false; nvPos=startMs; nvDur=0; nvVw=0; nvVh=0;
+  tv.setVisibility(View.VISIBLE); tv.setKeepScreenOn(true);
+  web.setBackgroundColor(Color.TRANSPARENT);
+  if(tv.isAvailable())nvStart(new Surface(tv.getSurfaceTexture()));
+ }
+ void nvEvent(String ev,String json){
+  try{web.evaluateJavascript("window.__nv&&window.__nv('"+ev+"',"+json+")",null);}catch(Exception e){}
+ }
+ void nvStart(Surface s){
+  try{
+   nvSurface=s;
+   mp=new MediaPlayer(); mp.setSurface(s); mp.setDataSource(this,nvUri);
+   mp.setOnPreparedListener(m->{
+    nvReady=true; nvDur=m.getDuration(); nvVw=m.getVideoWidth(); nvVh=m.getVideoHeight(); nvFit();
+    if(nvStartMs>0)m.seekTo(nvStartMs);
+    m.start(); nvPlaying=true;
+    nvEvent("prepared","{\"dur\":"+nvDur+",\"w\":"+nvVw+",\"h\":"+nvVh+"}");
+    web.removeCallbacks(nvTickR); web.post(nvTickR);
+   });
+   mp.setOnVideoSizeChangedListener((m,w,h)->{nvVw=w;nvVh=h;nvFit();});
+   mp.setOnCompletionListener(m->{nvPlaying=false;nvEvent("ended","{}");});
+   mp.setOnErrorListener((m,what,extra)->{nvEvent("error","{\"what\":"+what+",\"extra\":"+extra+"}");return true;});
+   mp.prepareAsync();
+  }catch(Exception e){nvEvent("error","{\"what\":-1,\"extra\":0}");}
+ }
+ void nvFit(){
+  try{
+   if(tv==null||nvVw<=0||nvVh<=0)return;
+   float w=tv.getWidth(),h=tv.getHeight(); if(w<=0||h<=0)return;
+   float va=(float)nvVw/nvVh,a=w/h,sx=1f,sy=1f;
+   if(va>a)sy=a/va; else sx=va/a;
+   Matrix m=new Matrix(); m.setScale(sx,sy,w/2f,h/2f); tv.setTransform(m);
+  }catch(Exception e){}
+ }
+ void nvClose(){
+  nvUri=null; nvReady=false; nvPlaying=false;
+  try{if(web!=null&&nvTickR!=null)web.removeCallbacks(nvTickR);}catch(Exception e){}
+  if(mp!=null){
+   try{mp.setOnPreparedListener(null);mp.setOnCompletionListener(null);mp.setOnErrorListener(null);mp.setOnVideoSizeChangedListener(null);}catch(Exception e){}
+   try{mp.release();}catch(Exception e){}
+   mp=null;
+  }
+  if(nvSurface!=null){try{nvSurface.release();}catch(Exception e){}nvSurface=null;}
+  if(tv!=null){tv.setVisibility(View.GONE);tv.setKeepScreenOn(false);}
+  try{if(web!=null)web.setBackgroundColor(Color.WHITE);}catch(Exception e){}
  }
  void pauseAllMedia(){
   try{web.evaluateJavascript("(function(){try{window.__pauseAll&&window.__pauseAll()}catch(x){}try{window.__mediaCmd&&window.__mediaCmd('pause')}catch(x){}})()",null);}catch(Exception e){}
